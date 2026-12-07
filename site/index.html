@@ -117,6 +117,15 @@ textarea { width: 100%; min-height: 90px; border: 1px solid var(--line); border-
 .plan-row .sub { grid-column: 2 / 4; display: flex; gap: 4px; flex-wrap: wrap; }
 .import { background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 12px; padding: 12px; display: grid; gap: 10px; margin-bottom: 10px; }
 .import .toolbar .btn { flex: 1; }
+.ttbox { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: grid; gap: 8px; }
+.ttbox .toolbar { margin: 0; display: flex; gap: 8px; }
+.ttbox .toolbar .btn { flex: 1; text-align: center; cursor: pointer; }
+.tt-rows { display: grid; gap: 8px; }
+.tt-row { border: 1px solid var(--line); border-radius: 10px; padding: 8px; display: grid; grid-template-columns: auto 1fr 1fr; gap: 6px; align-items: center; }
+.tt-row.warn { border-color: var(--accent); background: var(--accent-soft); }
+.tt-row input:not([type=checkbox]) { padding: 7px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); min-width: 0; width: 100%; }
+.tt-row .wide { grid-column: 2 / 4; }
+.tt-row .c { grid-column: 1 / 4; font-size: 12px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 .empty { text-align: center; color: var(--muted); padding: 30px 10px; }
 @media (prefers-reduced-motion: no-preference) { .card { transition: opacity .2s; } }
 </style>
@@ -160,6 +169,18 @@ textarea { width: 100%; min-height: 90px; border: 1px solid var(--line); border-
 
   <main id="v-picks" hidden>
     <div class="summary" id="sum"></div>
+    <div class="section-title">Importer depuis TrashTalk</div>
+    <div class="ttbox">
+      <p class="note">Colle le texte copié depuis l'app TrashTalk, ou importe un ou plusieurs screenshots de ton historique de picks. Tu vérifies chaque ligne avant l'enregistrement.</p>
+      <textarea id="tt-text" placeholder="Colle ici le texte de tes picks (ou une image avec ⌘V)"></textarea>
+      <div class="toolbar"><button class="btn" id="tt-parse" type="button">Analyser le texte</button><label class="btn ghost" for="tt-file">Importer des screens</label></div>
+      <input type="file" id="tt-file" accept="image/*" multiple hidden>
+      <div class="note" id="tt-status" aria-live="polite"></div>
+      <div id="tt-review" hidden>
+        <div class="tt-rows" id="tt-rows"></div>
+        <div class="toolbar"><button class="btn" id="tt-save" type="button">Enregistrer</button><button class="btn ghost" id="tt-cancel" type="button">Annuler</button></div>
+      </div>
+    </div>
     <div class="section-title">Ajouter un pick passé</div>
     <form class="add" id="addform">
       <input class="full" id="a-name" list="allplayers" placeholder="Joueur" required>
@@ -186,6 +207,7 @@ textarea { width: 100%; min-height: 90px; border: 1px solid var(--line); border-
 </div>
 <div class="toast" id="toast" hidden></div>
 
+<script src="tt-import.js"></script>
 <script>
 const COOLDOWN = 30;
 const KEY = "ttfl_picks_v1";
@@ -541,6 +563,94 @@ $("#b-import-ok").addEventListener("click", () => {
   $("#importbox").hidden = true; toast(`${pendingImport.length} picks importés`); pendingImport = null;
 });
 $("#b-import-no").addEventListener("click", () => { $("#importbox").hidden = true; pendingImport = null; });
+
+// --- Import TrashTalk (texte copié ou screenshots) ---
+let TT = [];
+const ttPlayers = () => [...DATA.players, ...DATA.out_tonight].filter(p => p.id);
+function ttStatus(m) { $("#tt-status").textContent = m; }
+function ttAnalyse(text, src) {
+  if (!DATA) return toast("Projections pas encore chargées");
+  TT = TTImport.parsePicks(text, ttPlayers(), DATA.date);
+  if (!TT.length) { $("#tt-review").hidden = true; return ttStatus(`Aucun pick reconnu dans ${src}. Vérifie le texte, ou envoie un exemple pour que l'analyse soit ajustée.`); }
+  ttStatus(`${TT.length} pick(s) reconnu(s) dans ${src}. Vérifie puis enregistre.`);
+  ttRender();
+}
+function ttRender() {
+  const byDate = Object.fromEntries(PICKS.map(p => [p.date, p]));
+  $("#tt-rows").innerHTML = TT.map((r, i) => {
+    const ex = r.date && byDate[r.date], same = ex && ex.id === r.id;
+    const warn = !r.sure || !r.date || (ex && !same);
+    const keep = r.keep ?? (r.date && (!ex || same));
+    return `<div class="tt-row ${warn ? "warn" : ""}" data-i="${i}">
+      <input type="checkbox" data-f="keep" ${keep ? "checked" : ""} aria-label="Importer cette ligne">
+      <input class="wide" data-f="name" list="allplayers" value="${esc(r.name)}" aria-label="Joueur">
+      <span></span><input type="date" data-f="date" value="${esc(r.date || "")}" aria-label="Date">
+      <input type="number" data-f="score" inputmode="numeric" placeholder="Score" value="${r.score ?? ""}" aria-label="Score TTFL">
+      <div class="c"><label><input type="checkbox" data-f="x2" ${r.x2 ? "checked" : ""}> x2</label>
+      ${!r.date ? "<span>Date non trouvée : renseigne-la</span>" : ""}
+      ${!r.sure && r.date ? "<span>Joueur à vérifier</span>" : ""}
+      ${ex && !same ? `<span>Remplacera ${esc(ex.name)} (déjà enregistré ce soir-là)</span>` : same ? "<span>Déjà enregistré : sera mis à jour</span>" : ""}
+      <span title="${esc(r.line)}">« ${esc(r.line.slice(0, 40))} »</span></div></div>`;
+  }).join("");
+  $("#tt-review").hidden = false;
+}
+$("#tt-rows").addEventListener("change", e => {
+  const row = e.target.closest(".tt-row"); if (!row) return;
+  const r = TT[+row.dataset.i], f = e.target.dataset.f;
+  if (f === "keep" || f === "x2") r[f] = e.target.checked;
+  else if (f === "score") r.score = e.target.value === "" ? null : +e.target.value;
+  else if (f === "date") { r.date = e.target.value || null; ttRender(); }
+  else if (f === "name") {
+    const p = ttPlayers().find(p => p.name === e.target.value.trim());
+    if (p) { r.id = p.id; r.name = p.name; r.team = p.team || ""; r.sure = true; ttRender(); } else toast("Choisis un nom dans la liste");
+  }
+});
+$("#tt-parse").addEventListener("click", () => ttAnalyse($("#tt-text").value, "le texte"));
+$("#tt-cancel").addEventListener("click", () => { TT = []; $("#tt-review").hidden = true; ttStatus(""); });
+$("#tt-save").addEventListener("click", () => {
+  const chosen = [...document.querySelectorAll("#tt-rows .tt-row")].filter(el => el.querySelector('[data-f="keep"]').checked).map(el => TT[+el.dataset.i]).filter(r => r.date && r.id);
+  if (!chosen.length) return toast("Aucune ligne cochée avec une date");
+  const dates = new Set(chosen.map(r => r.date));
+  PICKS = PICKS.filter(p => !dates.has(p.date)).concat(chosen.map(r => {
+    const old = PICKS.find(p => p.date === r.date && p.id === r.id) || {};
+    return { ...old, date: r.date, id: r.id, name: r.name, team: r.team, score: r.score ?? old.score ?? null, x2: r.x2 || false };
+  }));
+  savePicks(PICKS); fillScores(); render();
+  TT = []; $("#tt-review").hidden = true; $("#tt-text").value = "";
+  ttStatus(""); toast(`${chosen.length} pick(s) importé(s)`);
+});
+let ocrLib = null;
+function loadOcr() {
+  return ocrLib ||= new Promise((ok, ko) => {
+    const s = document.createElement("script");
+    s.src = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
+    s.onload = () => ok(window.Tesseract); s.onerror = () => { ocrLib = null; ko(new Error("chargement OCR impossible")); };
+    document.head.appendChild(s);
+  });
+}
+async function ttImages(files) {
+  files = [...files].filter(f => f.type.startsWith("image/"));
+  if (!files.length) return;
+  try {
+    ttStatus("Chargement de la lecture d'image… (la première fois, ~10 s)");
+    const T = await loadOcr();
+    const worker = await T.createWorker(["fra", "eng"]);
+    let text = "";
+    for (let i = 0; i < files.length; i++) {
+      ttStatus(`Lecture du screen ${i + 1}/${files.length}…`);
+      const { data } = await worker.recognize(files[i]);
+      text += data.text + "\n";
+    }
+    await worker.terminate();
+    $("#tt-text").value = text.trim();
+    ttAnalyse(text, files.length > 1 ? `${files.length} screens` : "le screen");
+  } catch (err) { ttStatus(`Lecture du screen impossible (${err.message || err}). Vérifie ta connexion, ou colle le texte.`); }
+}
+$("#tt-file").addEventListener("change", e => { ttImages(e.target.files); e.target.value = ""; });
+$("#tt-text").addEventListener("paste", e => {
+  const imgs = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith("image/"));
+  if (imgs.length) { e.preventDefault(); ttImages(imgs); }
+});
 
 fetch("data.json", { cache: "no-store" }).then(r => r.json()).then(d => {
   DATA = d;
