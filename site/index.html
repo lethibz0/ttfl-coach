@@ -345,7 +345,7 @@ function renderPicks() {
       <div class="num" style="font-size:22px;font-weight:700">${p.score ?? "…"}${p.x2 ? ' <span class="tag acc">x2</span>' : ""}</div>
       <div class="c">${p.proj ? `Projeté ${p.proj.toFixed(0)} · ` : ""}${active ? `bloqué jusqu'au ${esc(fmtDay(unlock))}` : "disponible"} · <button class="chip" style="padding:2px 8px" data-x2="${PICKS.indexOf(p)}">${p.x2 ? "Retirer x2" : "x2 utilisé"}</button> <button class="chip" style="padding:2px 8px" data-del="${PICKS.indexOf(p)}">Supprimer</button></div></div>`;
   }).join("") || `<div class="empty">Aucun pick enregistré. Ajoute tes picks des 30 derniers jours pour que l'outil sache qui est bloqué.</div>`;
-  const names = [...new Set([...DATA.players.map(p => p.name), ...DATA.out_tonight.map(p => p.name)])].sort();
+  const names = [...new Set([...DATA.players, ...DATA.out_tonight, ...(DATA.roster || [])].map(p => p.name))].sort();
   $("#allplayers").innerHTML = names.map(n => `<option value="${esc(n)}">`).join("");
 }
 
@@ -512,7 +512,7 @@ $("#q").addEventListener("input", renderSoir);
 $("#addform").addEventListener("submit", e => {
   e.preventDefault();
   const name = $("#a-name").value.trim();
-  const p = DATA.players.find(p => p.name === name) || DATA.out_tonight.find(p => p.name === name);
+  const p = DATA.players.find(p => p.name === name) || DATA.out_tonight.find(p => p.name === name) || (DATA.roster || []).find(p => p.name === name);
   if (!p) return toast("Joueur introuvable : choisis un nom dans la liste");
   const sc = $("#a-score").value;
   PICKS = PICKS.filter(x => x.date !== $("#a-date").value);
@@ -566,7 +566,7 @@ $("#b-import-no").addEventListener("click", () => { $("#importbox").hidden = tru
 
 // --- Import TrashTalk (texte copié ou screenshots) ---
 let TT = [];
-const ttPlayers = () => [...DATA.players, ...DATA.out_tonight].filter(p => p.id);
+const ttPlayers = () => [...DATA.players, ...DATA.out_tonight, ...(DATA.roster || [])].filter(p => p.id);
 function ttStatus(m) { $("#tt-status").textContent = m; }
 function ttAnalyse(text, src) {
   if (!DATA) return toast("Projections pas encore chargées");

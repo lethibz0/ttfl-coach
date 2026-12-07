@@ -189,9 +189,16 @@ def main(today: dt.date, update=True):
                                 "base": round(float(base_by_pid.get(r.player_id, np.nan)), 1),
                                 "comment": inj_comment.get(str(r.player_id))})
     out_tonight.sort(key=lambda x: -(x["base"] if x["base"] == x["base"] else 0))
+    # tous les joueurs vus depuis un an (équipe la plus récente) : sert à reconnaître les picks importés,
+    # y compris des joueurs blessés longtemps et donc absents des projections
+    bb = box.merge(games[["game_id", "date"]], on="game_id")
+    bb["date"] = pd.to_datetime(bb.date)
+    bb = bb[(~bb.dnp) & (bb["min"] > 0) & (bb.date >= pd.Timestamp(today) - pd.Timedelta(days=400))]
+    bb = bb.sort_values("date").groupby("player_id").tail(1)
+    roster = [{"id": str(r.player_id), "name": r["name"], "team": tn.get(str(r.team_id), "")} for _, r in bb.iterrows()]
     data = {"generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
             "date": today.isoformat(), "games": games_tonight, "players": players,
-            "out_tonight": out_tonight, "injuries": out_players}
+            "out_tonight": out_tonight, "injuries": out_players, "roster": roster}
     SITE.mkdir(exist_ok=True)
     (SITE / "data.json").write_text(json.dumps(json_safe(data), ensure_ascii=False, separators=(",", ":"),
                                                default=str, allow_nan=False))

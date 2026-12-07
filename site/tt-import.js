@@ -103,7 +103,9 @@
       if (s.includes(" " + x.last + " ") && x.last.length >= 3) {
         const init = new RegExp(" " + x.first[0] + " ").test(s);
         const firstOk = s.includes(" " + x.first + " ") || init;
-        const sc = firstOk ? 2.5 : idx.lastCount[x.last] === 1 ? 2 : 1;
+        const prev = s.slice(0, s.indexOf(" " + x.last + " ")).trim().split(" ").pop() || "";
+        const otherFirst = !firstOk && prev.length >= 3 && lev(prev, x.first) > 1; // « Anthony Edwards » ≠ Justin Edwards
+        const sc = firstOk ? 2.5 : otherFirst ? 0.5 : idx.lastCount[x.last] === 1 ? 2 : 1;
         if (!best || sc > best.score) best = { x, score: sc, len: x.full.length };
         continue;
       }
@@ -115,7 +117,8 @@
           const tol = x.lastKey.length >= 8 ? 2 : 1;
           if (w.length >= 4 && lev(w, x.lastKey) <= tol) {
             const firstNear = i > 0 && (lev(words[i - 1], x.first) <= 1 || words[i - 1] === x.first[0]);
-            const sc = firstNear ? 2.2 : idx.lastCount[x.last] === 1 ? 1.5 : 0.8;
+            const otherFirst = !firstNear && i > 0 && words[i - 1].length >= 3 && lev(words[i - 1], x.first) > 2;
+            const sc = firstNear ? 2.2 : otherFirst ? 0.5 : idx.lastCount[x.last] === 1 ? 1.5 : 0.8;
             if (!best || sc > best.score) best = { x, score: sc, len: x.full.length };
           }
         }
