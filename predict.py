@@ -18,6 +18,19 @@ import fetch
 import model as M
 import availability as A
 
+
+def json_safe(x):
+    """Remplace NaN/inf par None : un seul NaN rend data.json illisible pour le navigateur."""
+    if isinstance(x, dict):
+        return {k: json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [json_safe(v) for v in x]
+    if isinstance(x, (float, np.floating)) and not np.isfinite(x):
+        return None
+    if isinstance(x, np.generic):
+        return x.item()
+    return x
+
 warnings.filterwarnings("ignore")
 ROOT = Path(__file__).parent
 SITE = ROOT / "site"
@@ -73,7 +86,7 @@ def main(today: dt.date, update=True):
     # --- blessures ---
     inj = fetch.injuries()
     inj_status = dict(zip(inj.player_id.astype(str), inj.status))
-    inj_comment = dict(zip(inj.player_id.astype(str), inj.comment))
+    inj_comment = dict(zip(inj.player_id.astype(str), inj.comment.where(inj.comment.notna(), None)))
     inj_date = dict(zip(inj.player_id.astype(str), inj.date))
 
     # --- lignes futures ---
@@ -180,7 +193,8 @@ def main(today: dt.date, update=True):
             "date": today.isoformat(), "games": games_tonight, "players": players,
             "out_tonight": out_tonight, "injuries": out_players}
     SITE.mkdir(exist_ok=True)
-    (SITE / "data.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=str))
+    (SITE / "data.json").write_text(json.dumps(json_safe(data), ensure_ascii=False, separators=(",", ":"),
+                                               default=str, allow_nan=False))
     top = sorted([p for p in players if "tonight" in p], key=lambda p: -p["tonight"]["exp"])[:12]
     print(f"{len(games_tonight)} matchs ce soir, {sum('tonight' in p for p in players)} joueurs projetés")
     for p in top:
