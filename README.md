@@ -12,7 +12,7 @@ fourchette 10-90 %, raisons de l'ajustement, blessés, et suivi de la règle des
 | `model.py` | Modèle « niveau de base + ajustement du soir » (gradient boosting) + backtest walk-forward |
 | `availability.py` | Probabilité de jouer : modèle de présence (historique) + lecture du rapport de blessures du jour |
 | `strategy.py` | Affectation optimale joueurs → soirs sous la contrainte des 30 jours (expérimental) |
-| `predict.py` | Pipeline quotidien → `site/data.json` |
+| `predict.py` | Pipeline quotidien → `site/data.json` (nuit en cours) et `site/data-next.json` (nuit suivante) |
 | `site/index.html` | Interface mobile ; les picks sont stockés sur l'appareil |
 
 ## Commandes

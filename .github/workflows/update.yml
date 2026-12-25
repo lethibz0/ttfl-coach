@@ -2,7 +2,11 @@ name: Projections TTFL
 
 on:
   schedule:
-    # heures UTC : 11h, 15h, 18h, 21h, 22h30 et 23h30 (soit 12h à 0h30 à Paris en hiver)
+    # heures UTC. GitHub lance souvent ces tâches avec plusieurs heures de retard :
+    # les passages du matin visent la fin des matchs (vers 6h UTC), à des minutes creuses.
+    - cron: "23 6 * * *"
+    - cron: "47 7 * * *"
+    - cron: "13 9 * * *"
     - cron: "0 11 * * *"
     - cron: "0 15 * * *"
     - cron: "0 18 * * *"
@@ -41,7 +45,7 @@ jobs:
         run: |
           git config user.name "ttfl-bot"
           git config user.email "ttfl-bot@users.noreply.github.com"
-          git add -A data/raw data/box.parquet data/games.parquet data/odds.parquet site/data.json
+          git add -A data/raw data/box.parquet data/games.parquet data/odds.parquet site/data.json site/data-next.json
           if ! git diff --cached --quiet; then
             git commit -m "Mise à jour des projections"
             git pull --rebase -X theirs origin main

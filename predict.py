@@ -1,5 +1,6 @@
 """Pipeline quotidien : met à jour les données, projette les matchs du soir et
-des 14 prochains jours, écrit site/data.json pour l'interface.
+des 14 prochains jours, écrit site/data.json (nuit en cours) et site/data-next.json
+(nuit suivante, que le site affiche dès le matin si la mise à jour du jour n'est pas encore passée).
 
 Usage : python predict.py [--no-update] [--date 2026-11-23]
 """
@@ -78,15 +79,18 @@ def main(today: dt.date, update=True):
             r["spread_home"] = (-abs(sp) if o.get("homeTeamOdds", {}).get("favorite") else abs(sp)) if sp is not None else None
             r["season"] = 2027
             up.append(r)
+    if not up:
+        print("aucun match de saison régulière à venir : projections inchangées")
+        return
     up = pd.DataFrame(up)
     up = up[~up.game_id.isin(games.game_id)]
-    tonight_ids = set(up[up.date == today.isoformat()].game_id)
+    up[["total", "spread_home"]] = up[["total", "spread_home"]].astype(float)  # aucune cote publiée : NaN, pas None
     all_games = pd.concat([games, up[games.columns.intersection(up.columns)]], ignore_index=True)
 
     # --- blessures ---
     inj = fetch.injuries()
     inj_status = dict(zip(inj.player_id.astype(str), inj.status))
-    inj_comment = dict(zip(inj.player_id.astype(str), inj.comment.where(inj.comment.notna(), None)))
+    inj_comment = {str(pid): c if isinstance(c, str) else None for pid, c in zip(inj.player_id, inj.comment)}
     inj_date = dict(zip(inj.player_id.astype(str), inj.date))
 
     # --- lignes futures ---
@@ -105,14 +109,35 @@ def main(today: dt.date, update=True):
     df = F.build(box, all_games, future=fut)
     ms = pickle.load(open(M.MODELS, "rb"))
 
-    # --- probabilité de jouer ce soir ---
-    tonight_games = up[up.game_id.isin(tonight_ids)]
-    pan = A.panel(box, pd.concat([games, tonight_games[games.columns.intersection(tonight_games.columns)]]))
-    pan = pan[pan.game_id.isin(tonight_ids)]
-    pan["p_model"] = ms["avail"].predict_proba(pan[A.FEATS])[:, 1]
-    p_model = dict(zip(pan.player_id, pan.p_model))
-    last_start = games.groupby("home_id").start.max().combine(games.groupby("away_id").start.max(), max)
     f = M.predict(ms, df[df._future].copy())
+    ctx = dict(games=games, box=box, up=up, all_games=all_games, inj=inj, inj_status=inj_status,
+               inj_comment=inj_comment, ros=ros, df=df, ms=ms, f=f)
+    SITE.mkdir(exist_ok=True)
+    write_night(today, "data.json", **ctx)
+    write_night(today + dt.timedelta(days=1), "data-next.json", **ctx)
+
+
+def play_probability(box, games, tonight_games, df, model):
+    """Probabilité de jouer de chaque joueur de la rotation ; vide les soirs sans match (24 décembre, Thanksgiving…)."""
+    if tonight_games.empty:
+        return {}
+    pan = A.panel(box, pd.concat([games, tonight_games[games.columns.intersection(tonight_games.columns)]]))
+    pan = pan[pan.game_id.isin(tonight_games.game_id)]
+    # repos et enchaînement : pris dans df, qui connaît aussi les matchs pas encore joués d'ici là
+    cal = ["rest", "b2b", "games_last4"]
+    sched = df[df._future].drop_duplicates(["game_id", "team_id"])[["game_id", "team_id"] + cal]
+    pan = pan.drop(columns=cal).merge(sched, on=["game_id", "team_id"])
+    if pan.empty:
+        return {}
+    return dict(zip(pan.player_id, model.predict_proba(pan[A.FEATS])[:, 1]))
+
+
+def write_night(today, filename, games, box, up, all_games, inj, inj_status, inj_comment, ros, df, ms, f):
+    """Écrit le fichier du site pour la nuit `today` (matchs du soir + projections des nuits suivantes)."""
+    f = f[f.date >= pd.Timestamp(today)].copy()
+    tonight_games = up[up.date == today.isoformat()]
+    tonight_ids = set(tonight_games.game_id)
+    p_model = play_probability(box, games, tonight_games, df, ms["avail"])
     tn = team_names(all_games)
 
     # rang défensif adverse par poste (1 = défense la plus permissive)
@@ -199,11 +224,10 @@ def main(today: dt.date, update=True):
     data = {"generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
             "date": today.isoformat(), "games": games_tonight, "players": players,
             "out_tonight": out_tonight, "injuries": out_players, "roster": roster}
-    SITE.mkdir(exist_ok=True)
-    (SITE / "data.json").write_text(json.dumps(json_safe(data), ensure_ascii=False, separators=(",", ":"),
-                                               default=str, allow_nan=False))
+    (SITE / filename).write_text(json.dumps(json_safe(data), ensure_ascii=False, separators=(",", ":"),
+                                            default=str, allow_nan=False))
     top = sorted([p for p in players if "tonight" in p], key=lambda p: -p["tonight"]["exp"])[:12]
-    print(f"{len(games_tonight)} matchs ce soir, {sum('tonight' in p for p in players)} joueurs projetés")
+    print(f"{today} : {len(games_tonight)} matchs, {sum('tonight' in p for p in players)} joueurs projetés")
     for p in top:
         t = p["tonight"]
         print(f"  {p['name']:<26} {p['team']:>4} vs {t['opp']:<4} espéré {t['exp']:5.1f} (proj {t['proj']:5.1f} x {t['p_play']:.0%})  [{t['p10']:.0f}-{t['p90']:.0f}]  adj {t['adj']:+.1f}  {p['status'] or ''}")

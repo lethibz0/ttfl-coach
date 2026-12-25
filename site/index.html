@@ -652,13 +652,37 @@ $("#tt-text").addEventListener("paste", e => {
   if (imgs.length) { e.preventDefault(); ttImages(imgs); }
 });
 
-fetch("data.json", { cache: "no-store" }).then(r => r.json()).then(d => {
+// Le jour NBA change à minuit à New York (6 h à Paris). Si la mise à jour du jour n'est pas encore passée,
+// on affiche la nuit suivante, déjà calculée la veille (data-next.json).
+const nbaToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+const getJson = u => fetch(u, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(u); return r.json(); });
+async function loadData() {
+  const d = await getJson("data.json");
+  if (d.date >= nbaToday()) return d;
+  const next = await getJson("data-next.json").catch(() => null);
+  return next && next.date > d.date && next.date <= nbaToday() ? { ...next, early: true } : d;
+}
+
+let loadedAt = 0;
+function show(d) {
   DATA = d;
   const upd = new Date(d.generated).toLocaleString("fr-FR", { weekday: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" });
-  $("#meta").innerHTML = `Nuit du ${esc(fmtDay(d.date))}<br>MAJ ${esc(upd)}`;
+  $("#meta").innerHTML = `Nuit du ${esc(fmtDay(d.date))}<br>MAJ ${esc(upd)}${d.date < nbaToday() ? "<br>Pas encore à jour" : d.early ? "<br>Avant les résultats de la nuit" : ""}`;
   $("#a-date").value = addDays(d.date, -1);
-  fillScores(); renderGames(); render(); checkImport();
-}).catch(() => { $("#list").innerHTML = `<div class="empty">Impossible de charger les projections (data.json). Réessaie dans quelques minutes.</div>`; $("#meta").textContent = "Hors ligne"; });
+  fillScores(); renderGames(); render();
+}
+loadData().then(d => { loadedAt = Date.now(); show(d); checkImport(); })
+  .catch(() => { $("#list").innerHTML = `<div class="empty">Impossible de charger les projections (data.json). Réessaie dans quelques minutes.</div>`; $("#meta").textContent = "Hors ligne"; });
+
+// Sur l'écran d'accueil, l'iPhone rouvre la page telle qu'elle était, sans la recharger :
+// on redemande donc les données quand l'app revient au premier plan.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || !DATA || Date.now() - loadedAt < 60e3) return;
+  loadData().then(d => {
+    loadedAt = Date.now();
+    if (d.date !== DATA.date || d.generated !== DATA.generated) show(d);
+  }).catch(() => {});
+});
 </script>
 </body>
 </html>
